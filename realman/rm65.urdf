@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  RealMan RM65-6F (six-axis, force/torque wrist; fits our RM65-6FI).
+
+  Joints (origins, axes, limits) are copied unchanged from RealMan's own URDF:
+    https://github.com/RealManRobot/rm_models  RM65/urdf/RM65-6F/urdf/RM65-6F.urdf
+    at commit 61718d2fd27461a30b7c7ffad668c2a8055e4a8f (2025-12-05).
+  Their limits equal what our arm's controller reports (get_joint_max_pos / get_joint_min_pos):
+    +-178, +-130, +-135, +-178, +-128, +-360 deg (the URDF's J6, +-6.28 rad, is 0.2 deg tighter).
+  Check: at all-zero joints the flange is 0.2405 + 0.256 + 0.21 + 0.1725 = 0.879 m above the base;
+  our arm reported 0.8786 m with every joint within 4 deg of zero (probe of 2026-11-25).
+
+  Collision geometry is ours, not RealMan's: their STL meshes are replaced by capsules (links along
+  their own z axis) and boxes (the rest), sized from each mesh's bounding box plus a few millimetres,
+  so the module needs no mesh files. A capsule is the cylinder + two spheres pattern Viam's URDF
+  parser recognises. Inertial and visual elements are dropped: Viam does not use them.
+-->
+<robot name="rm65">
+  <link name="base_link">
+    <!-- mesh: x/y +-0.055, z 0..0.1385 -->
+    <collision><origin xyz="0 0 0.07" rpy="0 0 0"/><geometry><cylinder radius="0.058" length="0.028"/></geometry></collision>
+    <collision><origin xyz="0 0 0.084" rpy="0 0 0"/><geometry><sphere radius="0.058"/></geometry></collision>
+    <collision><origin xyz="0 0 0.056" rpy="0 0 0"/><geometry><sphere radius="0.058"/></geometry></collision>
+  </link>
+
+  <link name="link_1">
+    <!-- mesh: x +-0.041, y -0.041..0.068, z -0.102..0.0405 -->
+    <collision><origin xyz="0 0.0135 -0.031" rpy="0 0 0"/><geometry><cylinder radius="0.058" length="0.03"/></geometry></collision>
+    <collision><origin xyz="0 0.0135 -0.016" rpy="0 0 0"/><geometry><sphere radius="0.058"/></geometry></collision>
+    <collision><origin xyz="0 0.0135 -0.046" rpy="0 0 0"/><geometry><sphere radius="0.058"/></geometry></collision>
+  </link>
+
+  <link name="link_2">
+    <!-- upper arm along x. mesh: x -0.0405..0.29, y +-0.0405, z -0.067..0.047 -->
+    <collision><origin xyz="0.1248 0 -0.01" rpy="0 0 0"/><geometry><box size="0.341 0.091 0.124"/></geometry></collision>
+  </link>
+
+  <link name="link_3">
+    <!-- elbow, along -y. mesh: x +-0.034, y -0.1285..0.034, z -0.029..0.045 -->
+    <collision><origin xyz="0 -0.0473 0.008" rpy="0 0 0"/><geometry><box size="0.078 0.173 0.084"/></geometry></collision>
+  </link>
+
+  <link name="link_4">
+    <!-- mesh: x +-0.029, y -0.054..0.029, z -0.0815..0.0285 -->
+    <collision><origin xyz="0 -0.0125 -0.0265" rpy="0 0 0"/><geometry><cylinder radius="0.046" length="0.022"/></geometry></collision>
+    <collision><origin xyz="0 -0.0125 -0.0155" rpy="0 0 0"/><geometry><sphere radius="0.046"/></geometry></collision>
+    <collision><origin xyz="0 -0.0125 -0.0375" rpy="0 0 0"/><geometry><sphere radius="0.046"/></geometry></collision>
+  </link>
+
+  <link name="link_5">
+    <!-- wrist, along -y. mesh: x +-0.0286, y -0.115..0.0285, z -0.0285..0.04 -->
+    <collision><origin xyz="0 -0.0433 0.0058" rpy="0 0 0"/><geometry><box size="0.068 0.154 0.079"/></geometry></collision>
+  </link>
+
+  <link name="link_6">
+    <!-- flange + force sensor. mesh: x -0.0285..0.0357, y -0.037..0.0294, z -0.0575..0 -->
+    <collision><origin xyz="0.0036 -0.0038 -0.0288" rpy="0 0 0"/><geometry><box size="0.075 0.077 0.0675"/></geometry></collision>
+  </link>
+
+  <joint name="joint_1" type="revolute">
+    <origin xyz="0 0 0.2405" rpy="0 0 0"/>
+    <parent link="base_link"/>
+    <child link="link_1"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.106" upper="3.106" effort="60" velocity="3.14"/>
+  </joint>
+
+  <joint name="joint_2" type="revolute">
+    <origin xyz="0 0 0" rpy="1.5708 -1.5708 0"/>
+    <parent link="link_1"/>
+    <child link="link_2"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.2689" upper="2.2689" effort="60" velocity="3.14"/>
+  </joint>
+
+  <joint name="joint_3" type="revolute">
+    <origin xyz="0.256 0 0" rpy="0 0 1.5708"/>
+    <parent link="link_2"/>
+    <child link="link_3"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.356" upper="2.356" effort="30" velocity="3.14"/>
+  </joint>
+
+  <joint name="joint_4" type="revolute">
+    <origin xyz="0 -0.21 0" rpy="1.5708 0 0"/>
+    <parent link="link_3"/>
+    <child link="link_4"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.106" upper="3.106" effort="10" velocity="3.14"/>
+  </joint>
+
+  <joint name="joint_5" type="revolute">
+    <origin xyz="0 0 0" rpy="-1.5708 0 0"/>
+    <parent link="link_4"/>
+    <child link="link_5"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.234" upper="2.234" effort="10" velocity="3.14"/>
+  </joint>
+
+  <joint name="joint_6" type="revolute">
+    <origin xyz="0 -0.1725 0" rpy="1.5708 0 0"/>
+    <parent link="link_5"/>
+    <child link="link_6"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-6.28" upper="6.28" effort="10" velocity="3.14"/>
+  </joint>
+</robot>

@@ -1,0 +1,22 @@
+# Push a tag (e.g. v0.1.0) to build every platform in meta.json in Viam's cloud and upload it to the
+# registry. Needs repo secrets VIAM_API_KEY_ID / VIAM_API_KEY: an organization API key for the org
+# that owns the b2a namespace.
+name: Deploy
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: viamrobotics/build-action@v1
+        with:
+          version: ${{ github.ref_name }}
+          ref: ${{ github.sha }}
+          key-id: ${{ secrets.VIAM_API_KEY_ID }}
+          key-value: ${{ secrets.VIAM_API_KEY }}
+          token: ${{ github.token }}

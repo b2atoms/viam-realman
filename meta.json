@@ -1,0 +1,22 @@
+{
+  "$schema": "https://dl.viam.dev/module.schema.json",
+  "module_id": "b2a:realman",
+  "visibility": "private",
+  "url": "https://github.com/b2atoms/viam-realman",
+  "description": "RealMan RM65 arm over the controller's JSON/TCP protocol: joint moves, stop, fault/brake gate, URDF kinematics.",
+  "models": [
+    {
+      "api": "rdk:component:arm",
+      "model": "b2a:realman:rm65",
+      "short_description": "RealMan RM65-6F / RM65-6FI six-axis arm (controller V1.4.x JSON protocol, port 8080)",
+      "markdown_link": "README.md#configure-your-rm65"
+    }
+  ],
+  "build": {
+    "build": "make module",
+    "path": "bin/module.tar.gz",
+    "arch": ["linux/amd64", "linux/arm64", "darwin/arm64"],
+    "darwin_deps": ["go"]
+  },
+  "entrypoint": "bin/viam-realman"
+}
