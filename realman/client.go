@@ -77,6 +77,7 @@ func (cn *conn) read() {
 type client struct {
 	addr    string
 	timeout time.Duration
+	warnf   func(format string, args ...any) // optional; set by the arm to log through Viam's logger
 
 	reqMu sync.Mutex // one request (send + its reply) at a time
 
@@ -233,12 +234,18 @@ func (cl *client) Query(ctx context.Context, command string) (msg, error) {
 	return cl.Request(ctx, map[string]any{"command": command}, true)
 }
 
+// errNoAck means no movej ack (and no trajectory end) arrived within the reply timeout.
+var errNoAck = errors.New("no movej ack")
+
 // MoveJ sends one movej and blocks until the controller reports the trajectory finished. It is
-// never resent. The request lock is held only until the controller acknowledges, so queries and
-// stops go through while the arm moves.
+// never resent. The request lock is held only until the controller acknowledges (or the ack wait
+// gives up), so queries and stops go through while the arm moves. Firmware V1.4.6 has been seen
+// not to ack in a shape we recognise while still moving, so a missing ack is not an error: we keep
+// waiting for the trajectory end, up to timeout.
 func (cl *client) MoveJ(ctx context.Context, mdeg []int64, v int, timeout time.Duration) error {
 	payload := map[string]any{"command": "movej", "joint": mdeg, "v": v, "r": 0}
-	isAck := func(m msg) bool { return m["command"] == "movej" }
+	// An ack is any reply carrying receive_state, with or without "command":"movej".
+	isAck := func(m msg) bool { _, ok := m["receive_state"].(bool); return ok }
 
 	cl.reqMu.Lock()
 	cn, err := cl.connection(ctx)
@@ -252,11 +259,16 @@ func (cl *client) MoveJ(ctx context.Context, mdeg []int64, v int, timeout time.D
 		var ack msg
 		// Already at the target, the controller may skip the ack and report the trajectory end.
 		ack, err = waitAckOrEnd(ctx, cn, isAck, cl.timeout)
-		if err == nil && ack["state"] == "current_trajectory_state" {
+		if errors.Is(err, errNoAck) {
+			if cl.warnf != nil {
+				cl.warnf("no movej ack within %v; waiting for the trajectory end", cl.timeout)
+			}
+			err = nil
+		} else if err == nil && ack["state"] == "current_trajectory_state" {
 			cl.reqMu.Unlock()
 			return trajectoryResult(ack, mdeg)
 		}
-		if err == nil && ack["receive_state"] != true {
+		if err == nil && ack != nil && ack["receive_state"] != true {
 			err = fmt.Errorf("arm rejected movej %v: %v", mdeg, map[string]any(ack))
 		}
 	}
@@ -295,7 +307,7 @@ func waitAckOrEnd(ctx context.Context, cn *conn, isAck func(msg) bool, timeout t
 		case <-cn.dead:
 			return nil, fmt.Errorf("%w during movej: %v", errConnLost, cn.err)
 		case <-t.C:
-			return nil, fmt.Errorf("no reply to movej within %v", timeout)
+			return nil, fmt.Errorf("%w within %v", errNoAck, timeout)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

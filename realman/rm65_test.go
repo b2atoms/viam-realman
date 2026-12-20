@@ -335,3 +335,58 @@ func TestConfigValidate(t *testing.T) {
 		t.Errorf("default motion should be one optional dep, got req %v opt %v", req, opt)
 	}
 }
+
+func TestMovejAckWithoutCommandKey(t *testing.T) {
+	f := newFake(t)
+	f.ackNoCmd = true
+	a := newTestArm(t, f, nil)
+	if err := a.MoveToJointPositions(context.Background(), deg(5, 0, 0, 0, 0, 0), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNoAckWaitsForTrajectoryEnd(t *testing.T) {
+	f := newFake(t)
+	f.noAck = true
+	f.moveTime = 800 * time.Millisecond // longer than the 0.5 s reply timeout
+	a := newTestArm(t, f, nil)
+	if err := a.MoveToJointPositions(context.Background(), deg(5, 0, 0, 0, 0, 0), nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count("set_arm_slow_stop") + f.count("set_arm_stop"); n != 0 {
+		t.Errorf("%d stops sent for a move that completed", n)
+	}
+	if n := f.count("movej"); n != 1 {
+		t.Errorf("movej sent %d times, want 1", n)
+	}
+}
+
+func TestNoAckNoEndFailsAtMoveTimeoutAndStops(t *testing.T) {
+	f := newFake(t)
+	f.noAck = true
+	f.moveTime = 5 * time.Second
+	a := newTestArm(t, f, &Config{ReplyTimeoutSecs: 0.2, MoveTimeoutSecs: 0.4})
+	err := a.MoveToJointPositions(context.Background(), deg(5, 0, 0, 0, 0, 0), nil)
+	if err == nil || !strings.Contains(err.Error(), "trajectory end") {
+		t.Fatalf("want a trajectory-end timeout, got %v", err)
+	}
+	if f.count("set_arm_slow_stop") == 0 {
+		t.Error("arm not stopped after the move timeout")
+	}
+}
+
+func TestJointsReadableWhileWaitingWithoutAck(t *testing.T) {
+	f := newFake(t)
+	f.noAck = true
+	f.moveTime = 1200 * time.Millisecond
+	a := newTestArm(t, f, nil)
+	errc := make(chan error, 1)
+	go func() { errc <- a.MoveToJointPositions(context.Background(), deg(10, 0, 0, 0, 0, 0), nil) }()
+	time.Sleep(700 * time.Millisecond) // past the reply timeout: the ack wait has given up
+	if _, err := a.JointPositions(context.Background(), nil); err != nil {
+		t.Errorf("JointPositions while waiting without an ack: %v", err)
+	}
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+}

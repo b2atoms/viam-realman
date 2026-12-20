@@ -26,6 +26,8 @@ type fakeRM65 struct {
 	moveTime   time.Duration // how long a movej runs
 	slowStopOK bool          // false: set_arm_slow_stop answers arm_slow_stop=false
 	dropMovej  bool          // close the connection when a movej arrives, before acking
+	ackNoCmd   bool          // ack movej as {"receive_state":true}, without "command"
+	noAck      bool          // never ack a movej (the trajectory end still follows)
 	junkFirst  bool          // send a non-JSON line before every reply
 	commands   []string      // every command received, in order
 	lastV      int
@@ -136,7 +138,16 @@ func (f *fakeRM65) serve(c net.Conn) {
 			f.moving = stop
 			d := f.moveTime
 			f.mu.Unlock()
-			write(map[string]any{"command": "movej", "receive_state": true})
+			f.mu.Lock()
+			noAck, noCmd := f.noAck, f.ackNoCmd
+			f.mu.Unlock()
+			if !noAck {
+				ack := map[string]any{"command": "movej", "receive_state": true}
+				if noCmd {
+					delete(ack, "command")
+				}
+				write(ack)
+			}
 			go func() {
 				ok := true
 				select {
