@@ -43,7 +43,11 @@ Add a motion service (`rdk:service:motion`, model `rdk:builtin:builtin`) to use 
 - **Joint moves.** Each waypoint becomes one controller `movej`. The module waits for the
   controller to report the trajectory finished before it sends the next. The controller plans each
   segment itself, so the arm comes to rest briefly at every waypoint. Streamed trajectories
-  (`MoveThroughJointPositionsStreamed`) are not supported.
+  (`MoveThroughJointPositionsStreamed`) are not supported. Any reply carrying `receive_state` counts
+  as the `movej` ack. If none arrives within `reply_timeout_secs` (firmware V1.4.6 has been seen not
+  to ack in a recognised shape), the module logs a warning and keeps waiting for the trajectory end
+  up to `move_timeout_secs`, rather than failing or stopping the arm. A `receive_state: false` still
+  fails the move.
 - **Speed.** `movej` takes `v`, a percentage of each joint's top speed. The controller reports
   those top speeds (`get_joint_max_speed`: on our arm 180 deg/s for J1–J2 and 225 deg/s for J3–J6).
   The module takes the percentage against the fastest joint and rounds down, so no joint goes faster

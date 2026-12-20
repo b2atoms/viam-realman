@@ -115,6 +115,7 @@ func (a *rm65) start(ctx context.Context) error {
 	} else {
 		a.logger.Warnf("no joint max speed from the arm (%v); assuming %v deg/s", err, defaultJointMaxSpeedDegs)
 	}
+	a.client.warnf = a.logger.Warnf
 	a.logger.Infof("connected; speed %v deg/s (movej v=%d), ceiling %v deg/s",
 		a.speed, speedToV(a.speed, a.fastestJointDegs), a.maxSpeed)
 	return nil
