@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -390,6 +391,7 @@ func (a *rm65) ManualMode(ctx context.Context, extra map[string]any) (bool, erro
 //	{"get_errors": true}    joint error flags and brake states
 //	{"clear_error": true}   clear_system_err
 //	{"get_versions": true}  get_arm_software_info
+//	{"query": "get_force_data"}  one read-only controller query from readOnlyQueries, reply as-is
 func (a *rm65) DoCommand(ctx context.Context, cmd map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	handled := false
@@ -443,6 +445,18 @@ func (a *rm65) DoCommand(ctx context.Context, cmd map[string]any) (map[string]an
 		}
 		out["get_versions"] = map[string]any(r)
 	}
+	if v, ok := cmd["query"]; ok {
+		handled = true
+		name, _ := v.(string)
+		if !readOnlyQueries[name] {
+			return nil, fmt.Errorf("query %q is not an allowed read-only query (%v)", v, sortedKeys(readOnlyQueries))
+		}
+		r, err := a.client.Query(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		out["query"] = map[string]any(r)
+	}
 	if !handled {
 		return nil, fmt.Errorf("unknown command %v: see the README's DoCommand reference", cmd)
 	}
@@ -469,4 +483,26 @@ func maxNumber(v any) float64 {
 		}
 	}
 	return m
+}
+
+// readOnlyQueries are the controller commands DoCommand's "query" may send: reads only. Nothing that moves the
+// arm or changes a setting (tool frames, payload, collision level, zeroing the sensor) belongs here.
+var readOnlyQueries = map[string]bool{
+	"get_force_data":         true, // six-axis force/torque at the flange (RM65-6FI): raw, zeroed, work and tool frame
+	"get_current_tool_frame": true, // active tool frame: offset, payload mass and centre of mass
+	"get_all_tool_frame":     true,
+	"get_current_work_frame": true,
+	"get_collision_stage":    true, // collision sensitivity level
+	"get_joint_degree":       true,
+	"get_arm_power_state":    true,
+	"get_joint_max_speed":    true,
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
