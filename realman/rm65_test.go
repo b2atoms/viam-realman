@@ -3,6 +3,7 @@ package realman
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -403,5 +404,60 @@ func TestQueryOnlyReadOnlyCommands(t *testing.T) {
 		if !strings.HasPrefix(name, "get_") {
 			t.Errorf("allow-list has %q, not a get_ command", name)
 		}
+	}
+}
+
+func TestSetToolWritesWireUnitsAndActivates(t *testing.T) {
+	f := newFake(t)
+	a := newTestArm(t, f, nil)
+	spec := map[string]any{"name": "grip1", "tool_mm": []any{0.0, 0.0, 90.0}, "tool_rad": []any{0.0, 0.0, 0.0},
+		"payload_kg": 0.37, "com_mm": []any{-28.0, 7.0, 17.0}}
+	for i := 0; i < 2; i++ { // second time: the frame exists, so it is updated
+		out, err := a.DoCommand(context.Background(), map[string]any{"set_tool": spec})
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		cur := out["set_tool"].(map[string]any)
+		if cur["tool_name"] != "grip1" {
+			t.Fatalf("active tool %v", cur)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	tool := f.tools["grip1"]
+	if fmt.Sprint(tool["pose"]) != "[0 0 90000 0 0 0]" || fmt.Sprint(tool["payload"]) != "370" ||
+		fmt.Sprint(tool["position"]) != "[-28000 7000 17000]" {
+		t.Errorf("wire values %v", tool)
+	}
+}
+
+func TestSetToolRefusesBadValues(t *testing.T) {
+	f := newFake(t)
+	a := newTestArm(t, f, nil)
+	good := func() map[string]any {
+		return map[string]any{"name": "grip1", "tool_mm": []any{0.0, 0.0, 90.0}, "tool_rad": []any{0.0, 0.0, 0.0},
+			"payload_kg": 0.37, "com_mm": []any{0.0, 0.0, 10.0}}
+	}
+	bad := []func(m map[string]any){
+		func(m map[string]any) { m["payload_kg"] = 6.0 },
+		func(m map[string]any) { m["payload_kg"] = -0.1 },
+		func(m map[string]any) { m["tool_mm"] = []any{0.0, 0.0, 900.0} },
+		func(m map[string]any) { m["com_mm"] = []any{0.0, 0.0} },
+		func(m map[string]any) { m["name"] = "much_too_long_name" },
+		func(m map[string]any) { m["name"] = "" },
+		func(m map[string]any) { m["extra"] = 1.0 },
+		func(m map[string]any) { m["tool_rad"] = []any{0.0, 4.0, 0.0} },
+	}
+	for i, mutate := range bad {
+		m := good()
+		mutate(m)
+		if _, err := a.DoCommand(context.Background(), map[string]any{"set_tool": m}); err == nil {
+			t.Errorf("case %d accepted: %v", i, m)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.tools) != 0 {
+		t.Errorf("a refused spec reached the controller: %v", f.tools)
 	}
 }

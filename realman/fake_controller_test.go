@@ -31,7 +31,9 @@ type fakeRM65 struct {
 	junkFirst  bool          // send a non-JSON line before every reply
 	commands   []string      // every command received, in order
 	lastV      int
-	moving     chan struct{} // closed to end the running move early (a stop)
+	moving     chan struct{}             // closed to end the running move early (a stop)
+	tools      map[string]map[string]any // tool frames by name: pose, payload, position (wire units)
+	curTool    string
 }
 
 func newFake(t *testing.T) *fakeRM65 {
@@ -168,6 +170,41 @@ func (f *fakeRM65) serve(c net.Conn) {
 			}
 			f.mu.Unlock()
 			write(map[string]any{"command": "set_arm_slow_stop", "arm_slow_stop": ok})
+		case "set_manual_tool_frame", "update_tool_frame":
+			f.mu.Lock()
+			if f.tools == nil {
+				f.tools = map[string]map[string]any{}
+			}
+			name, _ := req["tool_name"].(string)
+			_, exists := f.tools[name]
+			okNew := cmd == "set_manual_tool_frame" && !exists
+			okUpd := cmd == "update_tool_frame" && exists
+			if okNew || okUpd {
+				f.tools[name] = map[string]any{"pose": req["tool_pose"], "payload": req["payload"], "position": req["position"]}
+			}
+			f.mu.Unlock()
+			if cmd == "set_manual_tool_frame" {
+				write(map[string]any{"command": cmd, "manual_tool_frame": okNew})
+			} else {
+				write(map[string]any{"command": cmd, "update_state": okUpd})
+			}
+		case "set_change_tool_frame":
+			f.mu.Lock()
+			name, _ := req["tool_name"].(string)
+			_, ok := f.tools[name]
+			if ok {
+				f.curTool = name
+			}
+			f.mu.Unlock()
+			write(map[string]any{"command": cmd, "change_tool_frame": ok})
+		case "get_current_tool_frame":
+			f.mu.Lock()
+			r := map[string]any{"state": "current_tool_frame", "tool_name": "Arm_Tip", "pose": []int{0, 0, 0, 0, 0, 0}, "payload": 0, "position": []int{0, 0, 0}}
+			if t, ok := f.tools[f.curTool]; ok {
+				r = map[string]any{"state": "current_tool_frame", "tool_name": f.curTool, "pose": t["pose"], "payload": t["payload"], "position": t["position"]}
+			}
+			f.mu.Unlock()
+			write(r)
 		case "set_arm_stop":
 			f.mu.Lock()
 			f.endMove()
