@@ -501,7 +501,7 @@ func maxNumber(v any) float64 {
 var readOnlyQueries = map[string]bool{
 	"get_force_data":         true, // six-axis force/torque at the flange (RM65-6FI): raw, zeroed, work and tool frame
 	"get_current_tool_frame": true, // active tool frame: offset, payload mass and centre of mass
-	"get_all_tool_frame":     true,
+	"get_total_tool_frame":   true,
 	"get_current_work_frame": true,
 	"get_collision_stage":    true, // collision sensitivity level
 	"get_joint_degree":       true,
