@@ -390,3 +390,18 @@ func TestJointsReadableWhileWaitingWithoutAck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQueryOnlyReadOnlyCommands(t *testing.T) {
+	f := newFake(t)
+	a := newTestArm(t, f, nil)
+	for _, bad := range []any{"movej", "set_collision_stage", "clear_force_data", "change_tool_frame", 7, ""} {
+		if _, err := a.DoCommand(context.Background(), map[string]any{"query": bad}); err == nil {
+			t.Errorf("query %v accepted", bad)
+		}
+	}
+	for name := range readOnlyQueries {
+		if !strings.HasPrefix(name, "get_") {
+			t.Errorf("allow-list has %q, not a get_ command", name)
+		}
+	}
+}
