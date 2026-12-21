@@ -392,6 +392,9 @@ func (a *rm65) ManualMode(ctx context.Context, extra map[string]any) (bool, erro
 //	{"clear_error": true}   clear_system_err
 //	{"get_versions": true}  get_arm_software_info
 //	{"query": "get_force_data"}  one read-only controller query from readOnlyQueries, reply as-is
+//	{"set_tool": {"name": "grip1", "tool_mm": [0,0,90], "tool_rad": [0,0,0], "payload_kg": 0.37,
+//	              "com_mm": [-28,7,17]}}  create (or update) a manual tool frame and make it the active one;
+//	              refused while the arm moves; returns the controller's active frame read back
 func (a *rm65) DoCommand(ctx context.Context, cmd map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	handled := false
@@ -444,6 +447,14 @@ func (a *rm65) DoCommand(ctx context.Context, cmd map[string]any) (map[string]an
 			return nil, err
 		}
 		out["get_versions"] = map[string]any(r)
+	}
+	if v, ok := cmd["set_tool"]; ok {
+		handled = true
+		r, err := a.setTool(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		out["set_tool"] = r
 	}
 	if v, ok := cmd["query"]; ok {
 		handled = true
@@ -505,4 +516,114 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Tool frame limits: the RM65 carries at most 5 kg; a tool point or centre of mass farther than 300 mm from the
+// flange is a typo, not a tool.
+const (
+	maxToolMM      = 300.0
+	maxPayloadKg   = 5.0
+	maxToolNameLen = 10 // bytes, the controller's limit
+)
+
+type toolSpec struct {
+	Name      string
+	ToolMM    [3]float64
+	ToolRad   [3]float64
+	PayloadKg float64
+	ComMM     [3]float64
+}
+
+func parseTool(v any) (toolSpec, error) {
+	var t toolSpec
+	m, ok := v.(map[string]any)
+	if !ok {
+		return t, errors.New("set_tool wants an object: name, tool_mm, tool_rad, payload_kg, com_mm")
+	}
+	for k := range m {
+		switch k {
+		case "name", "tool_mm", "tool_rad", "payload_kg", "com_mm":
+		default:
+			return t, fmt.Errorf("set_tool: unknown key %q", k)
+		}
+	}
+	t.Name, _ = m["name"].(string)
+	if t.Name == "" || len(t.Name) > maxToolNameLen || strings.ContainsAny(t.Name, " \"\\") {
+		return t, fmt.Errorf("set_tool: name must be 1-%d bytes, no spaces or quotes", maxToolNameLen)
+	}
+	vec := func(key string, limit float64, out *[3]float64) error {
+		l, ok := m[key].([]any)
+		if !ok || len(l) != 3 {
+			return fmt.Errorf("set_tool: %s must be 3 numbers", key)
+		}
+		for i, x := range l {
+			f, ok := x.(float64)
+			if !ok || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > limit {
+				return fmt.Errorf("set_tool: %s[%d] must be a number within +-%g", key, i, limit)
+			}
+			out[i] = f
+		}
+		return nil
+	}
+	if err := vec("tool_mm", maxToolMM, &t.ToolMM); err != nil {
+		return t, err
+	}
+	if err := vec("tool_rad", math.Pi, &t.ToolRad); err != nil {
+		return t, err
+	}
+	if err := vec("com_mm", maxToolMM, &t.ComMM); err != nil {
+		return t, err
+	}
+	p, ok := m["payload_kg"].(float64)
+	if !ok || math.IsNaN(p) || p < 0 || p > maxPayloadKg {
+		return t, fmt.Errorf("set_tool: payload_kg must be 0-%g", maxPayloadKg)
+	}
+	t.PayloadKg = p
+	return t, nil
+}
+
+// setTool writes a manual tool frame and activates it. Units on the wire (RealMan JSON, gen 3): tool_pose in
+// 0.001 mm and 0.001 rad, payload in g, centre of mass in 0.001 mm.
+func (a *rm65) setTool(ctx context.Context, v any) (map[string]any, error) {
+	t, err := parseTool(v)
+	if err != nil {
+		return nil, err
+	}
+	if a.opMgr.OpRunning() {
+		return nil, errors.New("set_tool: refused while the arm is moving")
+	}
+	um := func(mm float64) int { return int(math.Round(mm * 1000)) }
+	pose := []int{um(t.ToolMM[0]), um(t.ToolMM[1]), um(t.ToolMM[2]),
+		int(math.Round(t.ToolRad[0] * 1000)), int(math.Round(t.ToolRad[1] * 1000)), int(math.Round(t.ToolRad[2] * 1000))}
+	r, err := a.client.Request(ctx, map[string]any{"command": "set_manual_tool_frame", "tool_name": t.Name,
+		"tool_pose": pose, "payload": int(math.Round(t.PayloadKg * 1000)),
+		"position": []int{um(t.ComMM[0]), um(t.ComMM[1]), um(t.ComMM[2])}}, false)
+	if err != nil {
+		return nil, err
+	}
+	if ok, _ := r["manual_tool_frame"].(bool); !ok {
+		// an existing frame of that name: update it instead
+		r, err = a.client.Request(ctx, map[string]any{"command": "update_tool_frame", "tool_name": t.Name,
+			"tool_pose": pose, "payload": int(math.Round(t.PayloadKg * 1000)),
+			"position": []int{um(t.ComMM[0]), um(t.ComMM[1]), um(t.ComMM[2])}}, false)
+		if err != nil {
+			return nil, err
+		}
+		if ok, _ := r["update_state"].(bool); !ok {
+			return nil, fmt.Errorf("set_tool: controller refused the frame: %v", r)
+		}
+	}
+	r, err = a.client.Request(ctx, map[string]any{"command": "set_change_tool_frame", "tool_name": t.Name}, false)
+	if err != nil {
+		return nil, err
+	}
+	if ok, _ := r["change_tool_frame"].(bool); !ok {
+		return nil, fmt.Errorf("set_tool: controller did not switch to %s: %v", t.Name, r)
+	}
+	cur, err := a.client.Query(ctx, "get_current_tool_frame")
+	if err != nil {
+		return nil, err
+	}
+	a.logger.Infow("tool frame set", "tool", map[string]any(cur))
+	return map[string]any(cur), nil
 }
